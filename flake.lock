@@ -1,0 +1,44 @@
+{
+  "nodes": {
+    "nixpkgs": {
+      "locked": {
+        "lastModified": 1795371335,
+        "narHash": "sha256-oa2P5WZer1A4wuhatl92JyHHEjrrOdIyuvTuI5LUi9Q=",
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "619c39f6eac5d1ed6b8f073a9414baf7034b2356",
+        "type": "github"
+      },
+      "original": {
+        "owner": "NixOS",
+        "ref": "nixpkgs-unstable",
+        "repo": "nixpkgs",
+        "type": "github"
+      }
+    },
+    "nogfx-src": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1792428938,
+        "narHash": "sha256-x6FzVR5ymWkEqyPM2gO6Dz/EFh9Txlg9V9rzvhWVe78=",
+        "owner": "sebbbi",
+        "repo": "NoGraphicsAPI",
+        "rev": "ffd9f2ab6b7442dcfbe0cb0051d84d0edb078d89",
+        "type": "github"
+      },
+      "original": {
+        "owner": "sebbbi",
+        "repo": "NoGraphicsAPI",
+        "type": "github"
+      }
+    },
+    "root": {
+      "inputs": {
+        "nixpkgs": "nixpkgs",
+        "nogfx-src": "nogfx-src"
+      }
+    }
+  },
+  "root": "root",
+  "version": 7
+}

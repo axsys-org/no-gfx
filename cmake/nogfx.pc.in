@@ -1,0 +1,11 @@
+prefix=@CMAKE_INSTALL_PREFIX@
+libdir=@CMAKE_INSTALL_FULL_LIBDIR@
+includedir=@CMAKE_INSTALL_FULL_INCLUDEDIR@
+shaderdir=@CMAKE_INSTALL_FULL_DATADIR@/nogfx/shader
+
+Name: nogfx
+Description: C bindings for NoGraphicsAPI (Metal 4 / Vulkan 1.4)
+URL: https://github.com/sebbbi/NoGraphicsAPI
+Version: @PROJECT_VERSION@
+Cflags: -I${includedir} @nogfx_pc_cflags@
+Libs: -L${libdir} -lnogfx @nogfx_pc_libs_private_final@

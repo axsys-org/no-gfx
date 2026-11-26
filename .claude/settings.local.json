@@ -1,0 +1,15 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(sw_vers)",
+      "Bash(xcrun --show-sdk-version)",
+      "Bash(nix eval *)",
+      "Bash(nix flake *)",
+      "Bash(nix config *)",
+      "Bash(nix build *)",
+      "Bash(xargs -I{} sh -c 'ls {}/lib {}/include/shrine; grep -E \"^\\(Requires|Libs\\)\" {}/lib/pkgconfig/shrine-input-sdl.pc')",
+      "Bash(awk '/^\\\\/\\\\*\\\\*/,/^\\\\{/' hb-gpu.cc hb-gpu-draw.cc hb-gpu-paint.cc)",
+      "Bash(grep -v \"^ \\\\*$\")"
+    ]
+  }
+}

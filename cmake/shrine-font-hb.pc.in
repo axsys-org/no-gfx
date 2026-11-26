@@ -1,0 +1,11 @@
+prefix=@CMAKE_INSTALL_PREFIX@
+libdir=@CMAKE_INSTALL_FULL_LIBDIR@
+includedir=@CMAKE_INSTALL_FULL_INCLUDEDIR@
+
+Name: shrine-font-hb
+Description: shrine/font.h implemented on HarfBuzz and HarfBuzz-GPU
+Version: @PROJECT_VERSION@
+@shrine_font_pc_requires@
+Cflags: -I${includedir}
+Libs: -L${libdir} -lshrine_font_hb
+Libs.private: -lm
