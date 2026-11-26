@@ -45,12 +45,33 @@ typedef struct {
     unsigned frame;
 } platform_state;
 
+/* Scripted events carry this device id; in self-test mode everything else is dropped, so a person
+ * using the machine (their cursor crossing the window, their typing) cannot change the result. */
+#define SCRIPT_DEVICE 0x5E1Fu
+
+static bool SDLCALL selftest_filter(void *user, SDL_Event *e)
+{
+    (void)user;
+    switch (e->type) {
+    case SDL_EVENT_KEY_DOWN:
+    case SDL_EVENT_KEY_UP: return e->key.which == SCRIPT_DEVICE;
+    case SDL_EVENT_MOUSE_MOTION: return e->motion.which == SCRIPT_DEVICE;
+    case SDL_EVENT_MOUSE_BUTTON_DOWN:
+    case SDL_EVENT_MOUSE_BUTTON_UP: return e->button.which == SCRIPT_DEVICE;
+    case SDL_EVENT_MOUSE_WHEEL: return e->wheel.which == SCRIPT_DEVICE;
+    case SDL_EVENT_WINDOW_MOUSE_ENTER:
+    case SDL_EVENT_WINDOW_MOUSE_LEAVE: return false;
+    default: return e->type < SDL_EVENT_USER; /* also drops the backend's native scroll events */
+    }
+}
+
 static void push_key(SDL_WindowID window, bool down, SDL_Scancode scancode, SDL_Keycode key, SDL_Keymod mod)
 {
     SDL_Event e;
     SDL_zero(e);
     e.type = down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
     e.key.windowID = window;
+    e.key.which = SCRIPT_DEVICE;
     e.key.scancode = scancode;
     e.key.key = key;
     e.key.mod = mod;
@@ -64,6 +85,7 @@ static void push_mouse(SDL_WindowID window, Uint32 type, float x, float y)
     SDL_zero(e);
     e.type = type;
     e.motion.windowID = window; /* motion and button events share this prefix */
+    e.motion.which = SCRIPT_DEVICE;
     if (type == SDL_EVENT_MOUSE_MOTION) {
         e.motion.x = x;
         e.motion.y = y;
@@ -94,6 +116,7 @@ static void selftest_step(const platform_state *st)
         SDL_zero(e);
         e.type = SDL_EVENT_MOUSE_WHEEL;
         e.wheel.windowID = w;
+        e.wheel.which = SCRIPT_DEVICE;
         e.wheel.y = 5.0f;
         e.wheel.mouse_x = 480;
         e.wheel.mouse_y = 360;
@@ -164,7 +187,12 @@ int main(int argc, char **argv)
     SDL_MetalView view = NULL;
     si_host *host = NULL;
     SDL_Window *window =
-        SDL_CreateWindow("nogfx text: English, Arabic, Hindi", 960, 720, SDL_WINDOW_METAL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
+        SDL_CreateWindow("nogfx text: English, Arabic, Hindi", 960, 720,
+                         SDL_WINDOW_METAL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY |
+                             (selftest ? SDL_WINDOW_NOT_FOCUSABLE : 0)); /* a self-test must not take the keyboard */
+    if (selftest) {
+        SDL_SetEventFilter(selftest_filter, NULL);
+    }
     if (window) {
         view = SDL_Metal_CreateView(window);
         host = si_sdl_create(SI_SDL_PUMP);

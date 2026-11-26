@@ -7,4 +7,4 @@ Description: shrine/input.h host input ABI implemented on SDL3
 Version: @PROJECT_VERSION@
 Requires: sdl3 >= 3.4
 Cflags: -I${includedir}
-Libs: -L${libdir} -lshrine_input_sdl
+Libs: -L${libdir} -lshrine_input_sdl @shrine_input_pc_libs@

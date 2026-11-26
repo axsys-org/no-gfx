@@ -142,13 +142,19 @@ typedef struct {
     double width, height, dpi; /* surface size in points, pixels per point */
     int fitted, running, occluded, dragging;
     /* Input does not move the view directly. It adds to these, and each frame applies a time-based
-     * share of what is pending. Scroll and pointer events arrive at their own rate (often 60 Hz on a
-     * 120 Hz display, and in uneven batches); applying them as they come makes the text move in
-     * alternating jumps and stalls. */
+     * share of what is pending. How large a share depends on `smoothing`:
+     *  - Continuous input (a trackpad scroll and the system's momentum after it, a pinch, a drag) is
+     *    followed as closely as its event rate allows. When events arrive once per frame the share is
+     *    everything, so the motion on screen is exactly the system's, inertia curve included. When
+     *    they arrive more slowly than frames, just enough easing is added to fill the gaps.
+     *  - Stepped input (keys, a notched wheel) is eased over SMOOTHING_SECONDS so a step glides. */
     double pending_x, pending_y; /* content displacement still to apply, surface points */
     double pending_zoom;         /* natural log of the zoom factor still to apply */
     double flow_x, flow_y, flow_zoom; /* second easing stage: released from pending, not yet applied */
     si_point pending_anchor;     /* surface point that zoom keeps fixed */
+    double smoothing;            /* current time constant of each easing stage; 0 applies at once */
+    double event_interval, frame_interval; /* running averages, seconds */
+    uint64_t last_motion_ns;     /* time of the last continuous input event */
     si_pointer drag_pointer;
     si_point drag_last, cursor;
     int cursor_known;
@@ -156,7 +162,7 @@ typedef struct {
 
 #define ZOOM_MIN 0.002
 #define ZOOM_MAX 200000.0
-#define SMOOTHING_SECONDS 0.022 /* time constant of each of the two easing stages */
+#define SMOOTHING_SECONDS 0.022 /* time constant of each of the two easing stages, at its longest */
 
 static void on_gpu_error(const char *message, bool fatal)
 {
@@ -417,7 +423,7 @@ static void pan(demo *d, double dx, double dy)
  * everything at once. */
 static void advance_view(demo *d, double seconds)
 {
-    double share = seconds < 0.0 ? 1.0 : 1.0 - exp(-seconds / SMOOTHING_SECONDS);
+    double share = seconds < 0.0 || d->smoothing <= 0.0 ? 1.0 : 1.0 - exp(-seconds / d->smoothing);
     if (fabs(d->pending_x) + fabs(d->flow_x) < 0.01 && fabs(d->pending_y) + fabs(d->flow_y) < 0.01 &&
         fabs(d->pending_zoom) + fabs(d->flow_zoom) < 1e-5) {
         share = 1.0; /* close enough: land exactly */
@@ -438,6 +444,26 @@ static void advance_view(demo *d, double seconds)
     apply_pan(d, out[0], out[1]);
 }
 
+/* Stepped input: ease it. */
+static void ease_input(demo *d)
+{
+    d->smoothing = SMOOTHING_SECONDS;
+}
+
+/* Continuous input: follow it. The easing shrinks to nothing as the event rate reaches the frame rate,
+ * and grows (up to the stepped-input value) as events become sparser than frames. */
+static void follow_input(demo *d, uint64_t time_ns)
+{
+    if (d->last_motion_ns && time_ns > d->last_motion_ns && time_ns - d->last_motion_ns < 100000000u) {
+        const double dt = (double)(time_ns - d->last_motion_ns) * 1e-9;
+        d->event_interval = d->event_interval > 0.0 ? d->event_interval + (dt - d->event_interval) * 0.2 : dt;
+    }
+    d->last_motion_ns = time_ns;
+    const double gap = d->event_interval - d->frame_interval; /* how much sparser than frames */
+    const double tau = gap * 2.6; /* 2.6: events every other frame get the full stepped-input easing at 120 Hz */
+    d->smoothing = tau < 0.002 ? 0.0 : tau > SMOOTHING_SECONDS ? SMOOTHING_SECONDS : tau;
+}
+
 static si_point zoom_anchor(const demo *d)
 {
     si_point middle = {(float)(d->width * 0.5), (float)(d->height * 0.5)};
@@ -450,6 +476,7 @@ static void handle_key(demo *d, const si_key_event *k)
         return;
     }
     const uint32_t usage = k->logical >= SI_KEY_SPECIAL_BASE ? k->logical - SI_KEY_SPECIAL_BASE : 0;
+    ease_input(d);
     const double step = 80.0;
     switch (k->logical) {
     case '=':
@@ -505,6 +532,7 @@ static void handle_event(demo *d, const demo_platform *p, const si_event *e)
             si_cursor(p->host, p->surface, SI_CURSOR_MOVE);
         } else if (d->dragging && pe->id == d->drag_pointer) {
             if (pe->phase == SI_MOVE) {
+                follow_input(d, e->time_ns);
                 pan(d, pe->position.x - d->drag_last.x, pe->position.y - d->drag_last.y);
                 d->drag_last = pe->position;
             } else if ((pe->phase == SI_UP && pe->changed_button == SI_PRIMARY) || pe->phase == SI_CANCEL || pe->phase == SI_LEAVE) {
@@ -517,6 +545,17 @@ static void handle_event(demo *d, const demo_platform *p, const si_event *e)
     }
     case SI_EV_SCROLL: {
         const si_scroll_event *s = &e->as.scroll;
+        if (s->phase == SI_END || s->phase == SI_ABORT) {
+            break; /* nothing to undo: every delta so far was real movement */
+        }
+        /* A phased scroll is a finger on a trackpad, or (momentum != 0) the system coasting after
+         * the fingers lifted. Both are continuous: follow them and the inertia is the platform's own.
+         * An unphased one is a wheel notch. */
+        if (s->phase == SI_DISCRETE) {
+            ease_input(d);
+        } else {
+            follow_input(d, e->time_ns);
+        }
         /* Deltas are content displacement. Convert the unit to points. */
         double unit = s->unit == SI_POINTS ? 1.0 : s->unit == SI_PAGES ? d->height * 0.9 : 40.0;
         if (s->modifiers & (SI_META | SI_CTRL)) {
@@ -529,6 +568,7 @@ static void handle_event(demo *d, const demo_platform *p, const si_event *e)
     case SI_EV_GESTURE: {
         const si_gesture_event *g = &e->as.gesture;
         if (g->kind == SI_TRANSFORM && (g->phase == SI_UPDATE || g->phase == SI_DISCRETE)) {
+            follow_input(d, e->time_ns);
             zoom_about(d, g->scale, g->center);
             pan(d, g->translate.x, g->translate.y);
         }
@@ -693,6 +733,8 @@ int demo_run(const demo_platform *p)
     d.width = 800.0;
     d.height = 600.0;
     d.dpi = 1.0;
+    d.smoothing = SMOOTHING_SECONDS;
+    d.frame_interval = 1.0 / 120.0;
 
     int exit_code = 1;
     void *shader = NULL;
@@ -810,6 +852,9 @@ int demo_run(const demo_platform *p)
         clock_gettime(CLOCK_MONOTONIC, &now);
         double seconds = (double)(now.tv_sec - last_frame.tv_sec) + (double)(now.tv_nsec - last_frame.tv_nsec) * 1e-9;
         last_frame = now;
+        if (seconds > 0.002 && seconds < 0.05) {
+            d.frame_interval = d.frame_interval > 0.0 ? d.frame_interval + (seconds - d.frame_interval) * 0.1 : seconds;
+        }
         advance_view(&d, seconds > 0.1 ? 0.1 : seconds);
         if (seconds < 0.003) {
             nap(4); /* the display is not pacing us (window hidden or screen off): do not spin */

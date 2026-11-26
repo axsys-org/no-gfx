@@ -101,6 +101,17 @@ if(NOGFX_BUILD_SHRINE_INPUT)
         include/shrine/input_sdl.h
         src/shrine_input_sdl.c
     )
+    set(shrine_input_pc_libs "")
+    if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+        # macOS scroll events are read from AppKit directly: SDL drops their phases and momentum.
+        enable_language(OBJC)
+        target_sources(shrine_input_sdl PRIVATE src/shrine_input_cocoa.m)
+        set_source_files_properties(src/shrine_input_cocoa.m PROPERTIES COMPILE_OPTIONS -fobjc-arc)
+        target_link_libraries(shrine_input_sdl PRIVATE "-framework Cocoa")
+        if(NOT BUILD_SHARED_LIBS)
+            set(shrine_input_pc_libs "-framework Cocoa")
+        endif()
+    endif()
     add_library(nogfx::shrine_input_sdl ALIAS shrine_input_sdl)
     target_include_directories(shrine_input_sdl PUBLIC
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
@@ -279,6 +290,15 @@ if(NOGFX_BUILD_EXAMPLES)
         set_target_properties(shrine_input_test PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
         target_compile_options(shrine_input_test PRIVATE -Wall -Wextra -Werror)
         add_test(NAME shrine_input COMMAND shrine_input_test)
+
+        if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+            # Real AppKit scroll events, posted in-process to a hidden window.
+            add_executable(shrine_input_cocoa_test tests/shrine_input_cocoa_test.m)
+            target_link_libraries(shrine_input_cocoa_test PRIVATE nogfx::shrine_input_sdl "-framework Cocoa")
+            target_compile_options(shrine_input_cocoa_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
+            add_test(NAME shrine_input_cocoa COMMAND shrine_input_cocoa_test)
+            set_tests_properties(shrine_input_cocoa PROPERTIES SKIP_RETURN_CODE 77)
+        endif()
 
         # Interactive; built so it cannot rot, but not run as a test.
         add_executable(shrine_input_events examples/input_events.c)

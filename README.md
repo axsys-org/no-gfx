@@ -111,7 +111,7 @@ Where SDL provides less than the header describes, this is what the backend does
 | Pointers | Every pointer is bracketed by `ENTER`/`LEAVE`, touches included. `ENTER` is issued at the first positioned event, because SDL's enter events carry no position. Trackpad fingers and SDL's synthesized mouse-from-touch events are dropped. `SI_HOVER` means in range but not in contact (mouse with no buttons, pen tip up). Contact size is never reported. |
 | Coalescing | Adjacent `MOVE`s of one pointer with unchanged buttons and modifiers merge; any other event in between stops the run. `si_raw_pointer` turns merging off. |
 | Keys | `physical` is the HID usage for keyboard-page keys and the media/application keys SDL knows, else 0. `logical` is the unshifted layout character, or `SI_KEY_SPECIAL_BASE + (page << 16 \| usage)`. `SI_FN` is never set. `SI_KEY_CONSUMED_BY_TEXT` is inferred (see below). |
-| Scroll | Always `SI_DISCRETE`, never coalesced: SDL exposes neither phases nor momentum. On macOS the unit is `SI_POINTS`: SDL reports trackpad deltas as points × 0.1, and the backend undoes that so content moves as far as the fingers (a notched wheel, which SDL cannot tell apart, comes out as 10 points per line). Elsewhere the unit is `SI_LINES`. The OS natural-scrolling setting is respected. |
+| Scroll | **macOS:** read from AppKit directly, because SDL drops what matters. Trackpad scrolls arrive as `SI_BEGIN` / `SI_UPDATE` / `SI_END` in exact `SI_POINTS`, and the system's inertia after the fingers lift arrives the same way with `momentum = 1`; a notched wheel is `SI_DISCRETE` in `SI_LINES`. For attached windows SDL never sees these events, so no `SDL_EVENT_MOUSE_WHEEL` is generated for them. **Elsewhere:** SDL's wheel events, always `SI_DISCRETE` in `SI_LINES`, with no phases or momentum. Never coalesced. The OS natural-scrolling setting is respected. |
 | Gestures | Pinch only (`SI_TRANSFORM`, scale, no rotation or translation), centred on the mouse position. No swipes. |
 | Text | SDL has no surrounding-text protocol, so the mirror lives in the backend: committed text is `SI_TEXT_REPLACE`, IME composition is `SI_TEXT_MARK` / `SI_TEXT_CANCEL`, and each advances the revision by one. Editing keys (Backspace, arrows, Return, Tab, Escape, undo/cut/copy/paste/select-all shortcuts) become `SI_TEXT_ACTION` and do not change the mirror; the consumer applies them and resets with a newer epoch. Return in a `SI_TEXT_MULTILINE` field inserts `"\n"`. `SI_TEXT_SELECT` and `SI_TEXT_UNMARK` are never produced. |
 | Text options | `SI_KEYBOARD_URL` falls back to the default keyboard and `DECIMAL`/`PHONE` to the number keyboard. Prediction and spelling share one SDL switch. Glyph boxes in `si_text_layout` are ignored; the caret and viewport position the IME window. |
@@ -204,10 +204,15 @@ nix run .#demo -- --selftest --snapshot /tmp/demo.ppm
 
 It prints the resulting view (`view: center=(293.872, 299.853) zoom=2.62550` for the built-in script).
 
-Input never moves the view directly. Scroll and pointer events arrive at their own rate (often 60 Hz on
-a 120 Hz display), so applying them as they come makes text move in alternating jumps and stalls. The demo
-queues the motion and eases it in over two short time-based stages (about 80 ms to reach 90%), which keeps
-per-frame movement even to within a few percent.
+Inertial scrolling is the system's own. SDL switches macOS scroll momentum off by default; creating the
+input host switches it back on. On macOS the input library delivers the trackpad gesture and the
+momentum that follows it as phased scroll events, and the demo applies continuous input (scroll,
+momentum, pinch, drag) as it arrives, so the deceleration curve is Apple's rather than an imitation.
+
+Stepped input (keys, a notched wheel) is eased over two short time-based stages so a step glides instead
+of jumping. The same easing is added automatically, and only as much as needed, if continuous events
+arrive less often than frames (for example 60 Hz input on a 120 Hz display), where applying them as
+they come would make text alternate between jumping and standing still.
 
 In a dev-shell build, point the binary at the build tree's shader:
 

@@ -1,6 +1,8 @@
 /* SDL3 implementation of shrine/input.h. See include/shrine/input_sdl.h. */
 #include <shrine/input_sdl.h>
 
+#include "shrine_input_native.h"
+
 #include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
@@ -61,6 +63,7 @@ typedef struct {
 struct si_host {
     uint32_t flags;
     bool failed;
+    bool native_scroll; /* scroll comes from the platform, not from SDL's wheel events */
     bool batch_out;
     queue ready;   /* what si_poll hands out; [head, len) is live */
     size_t head;
@@ -767,6 +770,11 @@ static void surface_drop(si_host *h, surface *s, uint64_t t, bool touch_sdl)
         h->capture_active = false;
     }
     text_end(s, touch_sdl);
+#if defined(SI_NATIVE_SCROLL)
+    if (h->native_scroll) {
+        si_native_scroll_track(NULL, s->window_id);
+    }
+#endif
     *s = h->surfaces[--h->surface_count];
 }
 
@@ -948,8 +956,9 @@ static int feed_mouse(si_host *h, const SDL_Event *ev)
          * "natural scrolling" setting is already applied, which is what content displacement wants,
          * so SDL's `direction` (which would recover raw wheel rotation) is deliberately ignored. */
 #if defined(__APPLE__)
-        /* SDL's Cocoa backend reports trackpad and Magic Mouse scrolling as the system's point deltas
-         * multiplied by 0.1. Undo that, so a swipe moves content exactly as far as the fingers. SDL
+        /* Only reached on macOS for wheel events that did not come from the platform source: ones an
+         * application pushed itself, or everything when that source is unavailable. SDL's Cocoa backend
+         * reports trackpad scrolling as the system's point deltas multiplied by 0.1; undo that. SDL
          * does not say whether an event came from such a device or from a notched wheel, whose value
          * is a line count; those are scaled the same way and come out as 10 points per line. */
         se->delta.x = -ev->wheel.x * 10.0f;
@@ -968,6 +977,39 @@ static int feed_mouse(si_host *h, const SDL_Event *ev)
         return 0;
     }
 }
+
+#if defined(SI_NATIVE_SCROLL)
+/* A scroll event taken from the platform (see shrine_input_native.h): phases, momentum and true units. */
+static int feed_native_scroll(si_host *h, const SDL_Event *ev)
+{
+    surface *s = surface_by_window(h, ev->user.windowID);
+    if (!s) {
+        return 1; /* ours, but its surface is gone */
+    }
+    const uint32_t code = (uint32_t)ev->user.code;
+    float dx, dy, x, y;
+    si_native_unpack(ev->user.data1, &dx, &dy);
+    si_native_unpack(ev->user.data2, &x, &y);
+    si_event *e = push(h, s->id, ev->common.timestamp, SI_EV_SCROLL, NULL, NULL);
+    if (!e) {
+        return 1;
+    }
+    si_scroll_event *se = &e->as.scroll;
+    se->position = to_points(s, x, y);
+    if (code & SI_NATIVE_PRECISE) {
+        se->delta = to_points(s, dx, dy);
+        se->unit = SI_POINTS;
+    } else {
+        se->delta.x = dx;
+        se->delta.y = dy;
+        se->unit = SI_LINES;
+    }
+    se->phase = code >> SI_NATIVE_PHASE_SHIFT;
+    se->momentum = (code & SI_NATIVE_MOMENTUM) != 0;
+    se->modifiers = h->modifiers;
+    return 1;
+}
+#endif
 
 static int feed_touch(si_host *h, const SDL_Event *ev)
 {
@@ -1130,6 +1172,11 @@ int si_sdl_feed(si_host *h, const SDL_Event *ev)
     if (type >= SDL_EVENT_WINDOW_FIRST && type <= SDL_EVENT_WINDOW_LAST) {
         return feed_window(h, ev);
     }
+#if defined(SI_NATIVE_SCROLL)
+    if (h->native_scroll && type == si_native_scroll_event_type()) {
+        return feed_native_scroll(h, ev);
+    }
+#endif
     switch (type) {
     case SDL_EVENT_KEY_DOWN:
     case SDL_EVENT_KEY_UP:
@@ -1192,6 +1239,9 @@ si_host *si_sdl_create(uint32_t flags)
     }
     h->flags = flags;
     h->modifiers = map_modifiers(SDL_GetModState());
+#if defined(SI_NATIVE_SCROLL)
+    h->native_scroll = si_native_scroll_start();
+#endif
     return h;
 }
 
@@ -1202,7 +1252,17 @@ void si_sdl_destroy(si_host *h)
     }
     for (size_t i = 0; i < h->surface_count; ++i) {
         text_end(&h->surfaces[i], true);
+#if defined(SI_NATIVE_SCROLL)
+        if (h->native_scroll) {
+            si_native_scroll_track(NULL, h->surfaces[i].window_id);
+        }
+#endif
     }
+#if defined(SI_NATIVE_SCROLL)
+    if (h->native_scroll) {
+        si_native_scroll_stop();
+    }
+#endif
     for (size_t i = 0; i < sizeof h->cursors / sizeof h->cursors[0]; ++i) {
         if (h->cursors[i]) {
             SDL_DestroyCursor(h->cursors[i]);
@@ -1243,6 +1303,11 @@ si_surface si_sdl_attach(si_host *h, SDL_Window *window)
     s->window = window;
     s->cursor = SI_CURSOR_DEFAULT;
     s->text.marked = si_no_range();
+#if defined(SI_NATIVE_SCROLL)
+    if (h->native_scroll) {
+        si_native_scroll_track(window, wid);
+    }
+#endif
 
     uint64_t t = SDL_GetTicksNS();
     SDL_WindowFlags wf = SDL_GetWindowFlags(window);

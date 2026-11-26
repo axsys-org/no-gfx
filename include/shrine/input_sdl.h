@@ -12,6 +12,17 @@
  * Requires SDL 3.4+, with the video subsystem initialized before
  * si_sdl_create(). All calls on the thread that runs the SDL event loop.
  *
+ * On macOS, scroll events for attached windows are read from AppKit instead
+ * of SDL, to keep their gesture phases, momentum and exact deltas. They still
+ * travel through SDL's queue, as a private event type, so an application that
+ * owns the event loop must pass every event to si_sdl_feed(), not only the
+ * types it recognizes. SDL_EVENT_MOUSE_WHEEL is not generated for those windows.
+ *
+ * Inertial scrolling: SDL turns the system's scroll momentum off by default.
+ * si_sdl_create() turns it on (it sets SDL_HINT_MAC_SCROLL_MOMENTUM), so that
+ * momentum events (si_scroll_event.momentum != 0) arrive. Create the host
+ * before the first SDL event pump for that to be certain to take effect.
+ *
  * How this backend fills in what SDL does not provide is documented in
  * README.md ("shrine input").
  */
